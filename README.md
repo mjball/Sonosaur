@@ -32,7 +32,8 @@ xattr -cr /Applications/Sonosaur.app && open /Applications/Sonosaur.app
 ## How it works
 
 - **Discovery**: reads the kernel ARP table (via `sysctl`) to get all recently-seen LAN hosts, fires `ZoneGroupTopology` at them concurrently — finds and enumerates the whole household in one round trip. Caches IPs in `UserDefaults` so relaunch is instant.
-- **Home networks only**: the full subnet sweep runs only on networks whose router (or exact subnet) has had speakers before, or, before any speakers have been found, on networks of 1,022 addresses or fewer. It stays quiet at the office or a hotel.
+- **Home networks only**: the 5-minute refresh sweeps only networks whose router has had speakers before. At launch, Sonosaur also sweeps the subnet it last found speakers on, or, before any speakers have been found, any network of 1,022 addresses or fewer. The Refresh button sweeps any network of 1,022 addresses or fewer, which is how Sonosaur learns a new home. It never sweeps bigger networks, so it stays quiet at the office.
+- **Local Network permission**: on macOS 15 and later, Sonosaur needs Privacy & Security › Local Network. If macOS is blocking it, the popover says so instead of reporting that no speakers were found.
 - **No SSDP**: avoids multicast (requires an Apple provisioning entitlement). Pure unicast.
 - **Volume control**: `RenderingControl#SetVolume` SOAP call to port 1400 on each device, debounced during slider drags.
 - **Background refresh**: re-discovers devices every 5 minutes silently.
@@ -53,4 +54,4 @@ open Sonosaur.xcodeproj   # ⌘R to run
 ./Scripts/build-release.sh --release v0.2.0
 ```
 
-Builds a Release `.app`, packages it as `Sonosaur.app.tar.gz`, and publishes to GitHub Releases. The app is unsigned — see install instructions above for the `xattr` step.
+Builds a Release `.app`, packages it as `Sonosaur.app.zip`, and publishes to GitHub Releases. The app is unsigned unless you set `SIGN_IDENTITY` (and, to notarize, `NOTARY_PROFILE`) — see the top of the script. Signing with a Developer ID keeps the Local Network permission attached across updates; macOS can lose track of an unsigned app's permission when a new build replaces it. For unsigned builds, see install instructions above for the `xattr` step.

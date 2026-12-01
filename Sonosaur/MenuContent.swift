@@ -43,10 +43,19 @@ struct MenuContent: View {
             }
             .padding(.vertical, 12)
         } else if let error = controller.errorMessage {
-            Text(error)
-                .foregroundStyle(.secondary)
-                .font(.subheadline)
-                .padding(.vertical, 12)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(error)
+                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                if controller.localNetworkDenied {
+                    Button("Open Privacy & Security") {
+                        openPrivacySettings()
+                    }
+                    .font(.subheadline)
+                }
+            }
+            .padding(.vertical, 12)
         } else if controller.devices.isEmpty {
             Text("No devices yet — hit Refresh.")
                 .foregroundStyle(.secondary)
@@ -59,6 +68,13 @@ struct MenuContent: View {
                     Divider()
                 }
             }
+        }
+    }
+
+    /// There's no documented link straight to the Local Network list, so open Privacy & Security.
+    private func openPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
+            NSWorkspace.shared.open(url)
         }
     }
 

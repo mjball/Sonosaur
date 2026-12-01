@@ -5,6 +5,12 @@
 #   ./Scripts/build-release.sh                  # build only
 #   ./Scripts/build-release.sh --release v0.2.0 # build + create GitHub release
 #
+# Optional signing (macOS ties the Local Network permission to the app's identity,
+# and an unsigned app's identity changes with every build):
+#   SIGN_IDENTITY="Developer ID Application: Name (TEAMID)"  # sign with this identity
+#   NOTARY_PROFILE=sonosaur                                  # also notarize, using a
+#                                                            # `xcrun notarytool store-credentials` profile
+#
 # Distribution strategy (same as mid-clock):
 #   - App is unsigned; users strip quarantine with:  xattr -cr /Applications/Sonosaur.app
 #   - Released as Sonosaur.app.zip via GitHub Releases on mjball/Sonosaur
@@ -51,6 +57,25 @@ if [[ -n "$RELEASE_VERSION" ]]; then
   PLIST="$APP_PATH/Contents/Info.plist"
   plutil -replace CFBundleShortVersionString -string "${RELEASE_VERSION#v}" "$PLIST"
   plutil -replace CFBundleVersion -string "${RELEASE_VERSION#v}" "$PLIST"
+fi
+
+if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+  echo "==> Signing as $SIGN_IDENTITY"
+  codesign --force --options runtime --timestamp \
+    --entitlements "$REPO_ROOT/Sonosaur/Sonosaur.entitlements" \
+    --sign "$SIGN_IDENTITY" "$APP_PATH"
+  codesign --verify --strict "$APP_PATH"
+
+  if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    echo "==> Notarizing"
+    NOTARY_ZIP="$APP_BUILD_DIR/Sonosaur-notarize.zip"
+    ditto -c -k --keepParent "$APP_PATH" "$NOTARY_ZIP"
+    xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$APP_PATH"
+    rm -f "$NOTARY_ZIP"
+  fi
+else
+  echo "==> Not signing (set SIGN_IDENTITY to sign; see the top of this script)"
 fi
 
 echo "==> Packaging"

@@ -6,6 +6,8 @@ final class SonosController: ObservableObject {
     @Published var devices: [SonosDevice] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
+    /// macOS's Local Network privacy setting is blocking Sonosaur.
+    @Published var localNetworkDenied = false
 
     private let rcPath = "/MediaRenderer/RenderingControl/Control"
     private let rcService = "urn:schemas-upnp-org:service:RenderingControl:1"
@@ -20,7 +22,7 @@ final class SonosController: ObservableObject {
 
     /// Discovers devices immediately, then silently re-discovers every 5 minutes.
     private func startBackgroundLoop() async {
-        await refresh()
+        await refresh(trigger: .launch)
         while true {
             // Sleep off-actor so the main actor isn't tied up.
             try? await Task.sleep(for: .seconds(300))
@@ -30,24 +32,32 @@ final class SonosController: ObservableObject {
 
     // MARK: - Discovery
 
-    /// Full refresh with loading state — used on first launch and manual Refresh button.
-    func refresh() async {
+    /// Full refresh with loading state — used at launch and by the Refresh button.
+    func refresh(trigger: Discovery.Trigger = .manual) async {
         isLoading = true
         errorMessage = nil
-        let found = await Discovery.discover(trigger: .foreground)
-        if found.isEmpty {
+        localNetworkDenied = false
+        let outcome = await Discovery.discover(trigger: trigger)
+        switch outcome {
+        case .found(let found):
+            await applyDiscoveredDevices(found)
+        case .notFound:
             errorMessage = "No Sonos devices found on this network."
-            isLoading = false
-            return
+        case .skippedScan:
+            errorMessage = trigger == .launch
+                ? "Sonosaur hasn't searched this network yet. Hit Refresh to look for speakers."
+                : "This network is too big to search for speakers."
+        case .localNetworkDenied:
+            localNetworkDenied = true
+            errorMessage = "macOS is blocking Sonosaur from your local network. Turn it on in Privacy & Security › Local Network, then hit Refresh."
         }
-        await applyDiscoveredDevices(found)
         isLoading = false
     }
 
     /// Background re-discovery — updates volumes/device list without disrupting the UI.
     private func silentRefresh() async {
-        let found = await Discovery.discover(trigger: .background)
-        guard !found.isEmpty else { return }
+        let outcome = await Discovery.discover(trigger: .background)
+        guard case .found(let found) = outcome else { return }
         await applyDiscoveredDevices(found)
     }
 
@@ -73,6 +83,8 @@ final class SonosController: ObservableObject {
             }
         }
         devices = updated
+        errorMessage = nil
+        localNetworkDenied = false
     }
 
     // MARK: - Volume
