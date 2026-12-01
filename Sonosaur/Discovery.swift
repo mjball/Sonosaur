@@ -8,8 +8,22 @@ import Foundation
 enum Discovery {
 
     enum Trigger {
-        case foreground
+        /// Discovery when the app starts.
+        case launch
+        /// The Refresh button.
+        case manual
+        /// The silent 5-minute refresh.
         case background
+    }
+
+    enum Outcome {
+        case found([SonosDevice])
+        /// Swept this network and no speaker answered.
+        case notFound
+        /// Didn't sweep: an unfamiliar network at launch, or one too big to sweep.
+        case skippedScan
+        /// macOS's Local Network privacy setting is blocking Sonosaur.
+        case localNetworkDenied
     }
 
     struct HomeNetworks: Codable {
@@ -19,47 +33,56 @@ enum Discovery {
 
     private static let cacheKey = "sonosaur.knownHosts"
     private static let homeNetworksKey = "sonosaur.homeNetworks"
-    private static let largestFirstRunSubnetMask: UInt32 = 0xFFFF_FC00
+    private static let largestUnfamiliarSubnetMask: UInt32 = 0xFFFF_FC00
     private static let zonePath = "/ZoneGroupTopology/Control"
     private static let zoneService = "urn:schemas-upnp-org:service:ZoneGroupTopology:1"
 
     // MARK: - Entry point
 
-    static func discover(trigger: Trigger) async -> [SonosDevice] {
+    static func discover(trigger: Trigger) async -> Outcome {
         // Cached IPs first — cheapest.
         if let devices = await firstTopology(in: cachedHosts()), !devices.isEmpty {
             remember(devices)
-            return devices
+            return .found(devices)
         }
         // ARP cache — all recently-seen LAN hosts, no network permission required to read.
         if let devices = await firstTopology(in: hostsFromArpCache()), !devices.isEmpty {
             remember(devices)
-            return devices
+            return .found(devices)
         }
         // Full subnet scan fallback.
-        guard let subnet = localSubnet(),
-              shouldScan(subnet, router: gatewayMAC(in: subnet), home: homeNetworks(), trigger: trigger)
-        else {
-            return []
-        }
-        if let devices = await firstTopology(in: subnet.hosts), !devices.isEmpty {
+        guard let subnet = localSubnet() else { return .notFound }
+        let scanned = shouldScan(subnet, router: gatewayMAC(in: subnet), home: homeNetworks(), trigger: trigger)
+        if scanned, let devices = await firstTopology(in: subnet.hosts), !devices.isEmpty {
             remember(devices)
-            return devices
+            return .found(devices)
         }
-        return []
+        // A blocked request fails just like one to an empty address, so ask macOS directly.
+        if trigger != .background {
+            let probeHost = gatewayIP(in: subnet) ?? subnet.network + 1
+            if await localNetworkAccessDenied(probing: uint32ToIP(probeHost)) {
+                return .localNetworkDenied
+            }
+        }
+        return scanned ? .notFound : .skippedScan
     }
 
     // Away from home, sweeping a big office subnet pins the CPU inside CFNetwork for hours.
+    // The 5-minute refresh sweeps only networks whose router has had speakers. Launch also sweeps
+    // the subnet speakers were found on, or any home-sized network on a fresh install. Refresh
+    // sweeps any home-sized network, so Sonosaur can learn a new home instead of locking it out.
     static func shouldScan(_ subnet: Subnet, router: String?, home: HomeNetworks, trigger: Trigger) -> Bool {
         let isHomeRouter = router.map(home.routers.contains) == true
+        let isKnownSubnet = home.subnets.contains(subnet)
+        let isHomeSized = subnet.mask >= largestUnfamiliarSubnetMask
         switch trigger {
         case .background:
             return isHomeRouter
-        case .foreground:
+        case .launch:
             let isFirstRun = home.routers.isEmpty && home.subnets.isEmpty
-            return isHomeRouter
-                || home.subnets.contains(subnet)
-                || (isFirstRun && subnet.mask >= largestFirstRunSubnetMask)
+            return isHomeRouter || isKnownSubnet || (isFirstRun && isHomeSized)
+        case .manual:
+            return isHomeRouter || isKnownSubnet || isHomeSized
         }
     }
 

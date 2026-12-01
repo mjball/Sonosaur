@@ -2,12 +2,13 @@ import Foundation
 
 extension Discovery {
 
+    static func gatewayIP(in subnet: Subnet) -> UInt32? {
+        defaultGateway(in: subnet, routes: ipv4Routes())
+    }
+
     static func gatewayMAC(in subnet: Subnet) -> String? {
         let routes = ipv4Routes()
-        let defaultRoute = routes.first { route in
-            route.isDefault && route.gatewayIP.map { subnet.contains($0) } == true
-        }
-        guard let gateway = defaultRoute?.gatewayIP else { return nil }
+        guard let gateway = defaultGateway(in: subnet, routes: routes) else { return nil }
         return routes.first { $0.destinationIP == gateway && $0.gatewayMAC != nil }?.gatewayMAC
     }
 
@@ -20,6 +21,12 @@ extension Discovery {
         let destinationIP: UInt32
         let gatewayIP: UInt32?
         let gatewayMAC: String?
+    }
+
+    private static func defaultGateway(in subnet: Subnet, routes: [Route]) -> UInt32? {
+        routes.first { route in
+            route.isDefault && route.gatewayIP.map { subnet.contains($0) } == true
+        }?.gatewayIP
     }
 
     private static func ipv4Routes() -> [Route] {
